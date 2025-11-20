@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <title>オンラインリバーシ</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    body {
+      background:#111;
+      color:#fff;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+      display:flex;
+      justify-content:center;
+      padding:16px;
+    }
+    .frame {
+      width:100%;
+      max-width:480px;
+      background:#222;
+      border-radius:16px;
+      padding:16px;
+      box-shadow:0 0 20px rgba(0,0,0,0.5);
+      box-sizing:border-box;
+    }
+    .title {
+      font-size:24px;
+      font-weight:700;
+      text-align:center;
+      margin-bottom:8px;
+    }
+    .status {
+      font-size:14px;
+      margin-bottom:8px;
+    }
+    .room-row {
+      display:flex;
+      gap:8px;
+      margin-bottom:8px;
+    }
+    .room-row input {
+      flex:1;
+      padding:4px 8px;
+    }
+    .board {
+      margin-top:8px;
+      display:grid;
+      grid-template-columns: repeat(8, 1fr);
+      gap:2px;
+      background:#0a5f0a;
+      padding:4px;
+      border-radius:8px;
+      box-shadow: inset 0 0 6px rgba(0,0,0,0.6);
+    }
+    .cell {
+      width:100%;
+      aspect-ratio:1/1;
+      background:#107010;
+      border-radius:4px;
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      cursor:pointer;
+      font-size:20px;
+    }
+    .cell:hover {
+      outline:2px solid rgba(255,255,255,0.3);
+    }
+    .disc-black {
+      width:80%;
+      height:80%;
+      border-radius:50%;
+      background:#000;
+      box-shadow:0 0 4px rgba(0,0,0,0.7);
+    }
+    .disc-white {
+      width:80%;
+      height:80%;
+      border-radius:50%;
+      background:#fff;
+      box-shadow:0 0 4px rgba(255,255,255,0.7);
+    }
+    .log {
+      margin-top:8px;
+      max-height:120px;
+      overflow-y:auto;
+      font-size:12px;
+      background:#111;
+      padding:6px;
+      border-radius:6px;
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <div class="title">オンラインリバーシ</div>
+    <div class="room-row">
+      <input id="roomId" placeholder="部屋IDを入力（例：test1）">
+      <button id="joinBtn">入室</button>
+    </div>
+    <div class="status">
+      あなたの色：<span id="myColor">？</span><br>
+      現在の手番：<span id="currentTurn">？</span><br>
+      メッセージ：<span id="message"></span>
+    </div>
+    <div id="board" class="board"></div>
+    <div class="log" id="log"></div>
+
+    <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+    <script>
+      // 同一サーバーから配信される前提なら引数なしでOK
+      const socket = io({ path: "/socket.io" });
+
+      const boardEl = document.getElementById("board");
+      const myColorEl = document.getElementById("myColor");
+      const currentTurnEl = document.getElementById("currentTurn");
+      const messageEl = document.getElementById("message");
+      const logEl = document.getElementById("log");
+      const roomInput = document.getElementById("roomId");
+      const joinBtn = document.getElementById("joinBtn");
+
+      const SIZE = 8;
+      let myColor = null;
+      let currentTurn = null;
+      let board = Array(SIZE * SIZE).fill('E');
+      let currentRoomId = null;
+
+      function log(msg) {
+        const div = document.createElement("div");
+        div.textContent = msg;
+        logEl.appendChild(div);
+        logEl.scrollTop = logEl.scrollHeight;
+      }
+
+      function renderBoard() {
+        boardEl.innerHTML = "";
+        for (let y = 0; y < SIZE; y++) {
+          for (let x = 0; x < SIZE; x++) {
+            const index = y * SIZE + x;
+            const cell = document.createElement("div");
+            cell.className = "cell";
+            cell.dataset.x = x;
+            cell.dataset.y = y;
+
+            const v = board[index];
+            if (v === 'B') {
+              const disc = document.createElement("div");
+              disc.className = "disc-black";
+              cell.appendChild(disc);
+            } else if (v === 'W') {
+              const disc = document.createElement("div");
+              disc.className = "disc-white";
+              cell.appendChild(disc);
+            }
+
+            cell.addEventListener("click", () => {
+              if (!currentRoomId) {
+                messageEl.textContent = "部屋に入室してください";
+                return;
+              }
+              if (!myColor) {
+                messageEl.textContent = "あなたの色が未設定です";
+                return;
+              }
+              if (currentTurn !== myColor) {
+                messageEl.textContent = "今はあなたの番ではありません";
+                return;
+              }
+              socket.emit("placeDisk", {
+                roomId: currentRoomId,
+                x,
+                y
+              });
+            });
+
+            boardEl.appendChild(cell);
+          }
+        }
+      }
+
+      joinBtn.addEventListener("click", () => {
+        const roomId = roomInput.value.trim();
+        if (!roomId) {
+          alert("部屋IDを入力してください");
+          return;
+        }
+        currentRoomId = roomId;
+        socket.emit("joinRoom", { roomId });
+      });
+
+      socket.on("connect", () => {
+        log("サーバーに接続しました: " + socket.id);
+      });
+
+      socket.on("joined", (data) => {
+        myColor = data.color;
+        board = data.board;
+        currentTurn = data.current;
+
+        myColorEl.textContent = myColor === 'B' ? "黒（先手）" : "白（後手）";
+        currentTurnEl.textContent = currentTurn === 'B' ? "黒" : "白";
+        messageEl.textContent = "入室しました";
+
+        renderBoard();
+        log(`部屋 ${data.roomId} に ${myColor} として入室`);
+      });
+
+      socket.on("joinError", (data) => {
+        messageEl.textContent = data.message;
+        log("入室エラー: " + data.message);
+      });
+
+      socket.on("state", (data) => {
+        board = data.board;
+        if (data.current) {
+          currentTurn = data.current;
+          currentTurnEl.textContent = currentTurn === 'B' ? "黒" : "白";
+        }
+
+        if (data.lastMove) {
+          const { x, y, color } = data.lastMove;
+          log(`手番: ${color} → (${x}, ${y}) に置きました`);
+        }
+
+        if (data.passed) {
+          log("相手が打てる場所がなくパスしました");
+          messageEl.textContent = "相手がパスしました。あなたの番です。";
+        }
+
+        if (data.gameOver) {
+          let resultMsg = "ゲーム終了：";
+          if (data.winner === 'B') resultMsg += "黒の勝ち";
+          else if (data.winner === 'W') resultMsg += "白の勝ち";
+          else resultMsg += "引き分け";
+          messageEl.textContent = resultMsg;
+          log(resultMsg);
+        }
+
+        renderBoard();
+      });
+
+      socket.on("actionError", (data) => {
+        messageEl.textContent = data.message;
+        log("エラー: " + data.message);
+      });
+
+      socket.on("message", (msg) => {
+        log("システム: " + msg);
+      });
+    </script>
+  </div>
+</body>
+</html>
